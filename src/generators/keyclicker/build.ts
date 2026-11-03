@@ -169,6 +169,22 @@ function validate(p: Params): Issue[] {
       paramIds: ['stemClearance', 'fitOffset'],
     });
   }
+  if (d.sw.stem === 'mx') {
+    const rim = (d.mxBoss - (d.mxArm + d.stemClear)) / 2;
+    if (rim < 0.05) {
+      issues.push({
+        level: 'error',
+        message: `The ${(d.mxArm + d.stemClear).toFixed(2)} mm cross is as wide as the ${d.mxBoss.toFixed(2)} mm stem - its arms break out of the side. Widen the stem or shorten the arms.`,
+        paramIds: ['stemDiameter', 'crossArm', 'stemClearance'],
+      });
+    } else if (rim < d.nozzle) {
+      issues.push({
+        level: 'warn',
+        message: `Only ${rim.toFixed(2)} mm of stem wall is left at the ends of the cross - thinner than one ${d.nozzle} mm line, so it may split. Widen the stem or shorten the arms.`,
+        paramIds: ['stemDiameter', 'crossArm', 'stemClearance'],
+      });
+    }
+  }
 
   // --- the printed dome, which is the part that has to be honest about itself
   if (d.sw.stem === 'post') {

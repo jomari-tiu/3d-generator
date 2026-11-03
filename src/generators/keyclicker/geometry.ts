@@ -99,6 +99,10 @@ export interface Derived {
   readonly clear: number;
   /** Clearance on the keycap's stem socket -- looser than the plate cutout. */
   readonly stemClear: number;
+  /** MX socket: the boss's outside diameter, and the cross before clearance. */
+  readonly mxBoss: number;
+  readonly mxArm: number;
+  readonly mxSlot: number;
 
   readonly sw: SwitchSpec;
   readonly legend: string[];
@@ -237,6 +241,9 @@ export function derive(p: Params): Derived {
   const fit = Number(p.fitOffset);
   const clear = Number(p.partClearance) + fit;
   const stemClear = Number(p.stemClearance ?? 0.2) + fit;
+  const mxBoss = Number(p.stemDiameter ?? 5.57);
+  const mxArm = Number(p.crossArm ?? 4.0);
+  const mxSlot = Number(p.crossSlot ?? 1.17);
 
   const sw = SWITCHES[String(p.switchType)] ?? SWITCHES.mx!;
   const legend = legendChars(p);
@@ -394,7 +401,7 @@ export function derive(p: Params): Derived {
   const postH = Math.max(1.5, Math.min(wellDepth * 0.8, capH - capTop - 0.6));
 
   return {
-    nozzle, layer, fit, clear, stemClear,
+    nozzle, layer, fit, clear, stemClear, mxBoss, mxArm, mxSlot,
     sw, legend, keys,
     pitch, keySize, capH, capTaperDeg, capTopSize, capWall, capTop, capCorner, capRound, capRoundZ, dish, capDome,
     legendSize: Number(p.legendSize),

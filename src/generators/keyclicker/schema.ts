@@ -14,6 +14,7 @@ export const keyClickerGroups: readonly ParamGroup[] = [
 const isTray = (v: Record<string, unknown>) => v.baseStyle !== 'cells';
 const isCells = (v: Record<string, unknown>) => v.baseStyle === 'cells';
 const isPrinted = (v: Record<string, unknown>) => v.switchType === 'printed';
+const isMx = (v: Record<string, unknown>) => (v.switchType ?? 'mx') === 'mx';
 
 export const keyClickerParams: readonly ParamSpec[] = [
   // ------------------------------------------------------------------- keys
@@ -95,6 +96,36 @@ export const keyClickerParams: readonly ParamSpec[] = [
     default: 1.4,
     visibleIf: isPrinted,
     help: 'Against the dome wall thickness, this is what decides whether it snaps or just squashes.',
+  }),
+  num('stemDiameter', 'Stem diameter', {
+    group: 'switch',
+    unit: 'mm',
+    min: 4.6,
+    max: 7.5,
+    step: 0.05,
+    default: 5.57,
+    visibleIf: isMx,
+    help: 'The round boss on the underside of the keycap that the cross socket is cut into. Thicker is stronger; it has to stay clear of the switch housing.',
+  }),
+  num('crossArm', 'Cross arm length', {
+    group: 'switch',
+    unit: 'mm',
+    min: 3.4,
+    max: 4.6,
+    step: 0.01,
+    default: 4.0,
+    visibleIf: isMx,
+    help: 'End to end across the + socket, before clearance. A switch stem measures 4.0 mm.',
+  }),
+  num('crossSlot', 'Cross slot width', {
+    group: 'switch',
+    unit: 'mm',
+    min: 0.8,
+    max: 1.6,
+    step: 0.01,
+    default: 1.17,
+    visibleIf: isMx,
+    help: 'Width of each arm of the + socket, before clearance. A switch stem measures 1.17 mm.',
   }),
 
   // ---------------------------------------------------------------- keycaps

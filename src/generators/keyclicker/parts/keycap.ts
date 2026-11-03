@@ -6,16 +6,12 @@ import type { Derived } from '../geometry';
 import { insetSquare, roundedTop } from './rounding';
 
 /**
- * Standard stem dimensions. The MX cross is 4.0 x 1.17 mm arms, 4 mm deep, and
- * the Choc pair is two 1.2 x 3.0 mm posts on 5.7 mm centres. Both are copied
- * from the switch, not invented, which is why they are constants and not
- * sliders -- `stemClearance` and `fitOffset` are what trim them.
+ * Stem dimensions. The MX cross defaults to the switch's 4.0 x 1.17 mm arms in
+ * a 5.57 mm boss (the `crossArm`, `crossSlot` and `stemDiameter` settings),
+ * 4 mm deep. The Choc pair is two 1.2 x 3.0 mm posts on 5.7 mm centres, copied
+ * from the switch -- `stemClearance` and `fitOffset` are what trim it.
  */
-const MX_ARM = 4.0;
-const MX_SLOT = 1.17;
 const MX_DEPTH = 4.0;
-/** Outside of the round stem around the cross, measured off a cap that fits. */
-const MX_BOSS = 5.57;
 const CHOC_POST = [1.2, 3.0] as const;
 const CHOC_SPACING = 5.7;
 const CHOC_DEPTH = 3.0;
@@ -425,10 +421,10 @@ function buildStem(ctx: BuildCtx, d: Derived): Manifold {
   const roof = d.capH - d.capTop;
 
   if (d.sw.stem === 'mx') {
-    const slot = MX_SLOT + d.stemClear;
-    const arm = MX_ARM + d.stemClear;
+    const slot = d.mxSlot + d.stemClear;
+    const arm = d.mxArm + d.stemClear;
     // The cross is the HOLE, so the stem is a round boss with a cross cut out.
-    const bossR = MX_BOSS / 2;
+    const bossR = d.mxBoss / 2;
     const boss = m.Manifold.cylinder(
       MX_DEPTH + d.capTop,
       bossR,
