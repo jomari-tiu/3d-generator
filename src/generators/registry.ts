@@ -13,6 +13,8 @@ import { nameTagGenerator } from './nametag/build';
 import { patternGenerator } from './pattern/build';
 import { pegboardGenerator } from './pegboard/build';
 import { shelfGenerator } from './shelf/build';
+import { wallClockGenerator } from './wallclock/build';
+import { craterClockGenerator } from './wallclock/crater';
 
 export const GENERATORS: readonly Generator[] = [
   nameTagGenerator,
@@ -25,6 +27,8 @@ export const GENERATORS: readonly Generator[] = [
   shelfGenerator,
   drawerOrganizerGenerator,
   pegboardGenerator,
+  wallClockGenerator,
+  craterClockGenerator,
   hangarGenerator,
   msCageGenerator,
   imageTraceGenerator,
