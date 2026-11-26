@@ -177,3 +177,108 @@ export function segmentsForRadius(radius: number, chordMm = 0.15): number {
   const n = Math.ceil((2 * Math.PI * Math.max(radius, 0.01)) / chordMm);
   return Math.min(256, Math.max(24, n));
 }
+
+/**
+ * A prism whose TOP rim is rounded by `r` -- the edge where the top face
+ * meets the sides -- and nothing else: the bottom stays flat to stand on, and
+ * the corners seen from above keep the outline's own shape.
+ *
+ * Built in two passes. First a stack: below `len - r` the plain extrusion,
+ * above it thin slices, each the section inset by how far a quarter-round of
+ * radius r has pulled in at that height. Unlike an erode-dilate, an inset
+ * never deletes a limb outright: a stroke narrower than 2r just runs out of
+ * width part way up, and its top comes out as a full half-round.
+ *
+ * A stack alone is a staircase -- a flat ledge and a little wall per slice,
+ * and under flat shading every ledge reads as a line. So the second pass
+ * puts every vertex in the band back ON the round: its height is set from
+ * how far it stands in from the original outline, d, as the quarter-circle
+ * z = (len - r) + sqrt(r^2 - (r - d)^2). The walls collapse to nothing, each
+ * ledge tilts into a facet of the curve, and a simplify then sweeps out the
+ * zero-height triangles the collapsed walls leave (warp does no cleanup) and
+ * the extra vertices a refine put on the flat faces.
+ */
+export function roundedTopPrism(
+  m: ManifoldToplevel,
+  section: CrossSection,
+  len: number,
+  r: number,
+  opts: { steps?: number; refine?: number } = {},
+): Manifold {
+  const rr = Math.min(r, len);
+  if (rr <= 1e-6) return m.Manifold.extrude(section, len);
+  // The slices only have to put rings of vertices at the right insets --
+  // stepped by angle, so they bunch up where the round is steep. The warp puts
+  // every vertex on the true curve, so a handful is plenty.
+  const n = opts.steps ?? Math.max(4, Math.min(8, Math.ceil(rr / 0.15)));
+  const z0 = len - rr;
+  const parts: Manifold[] = [];
+  if (z0 > 1e-6) parts.push(m.Manifold.extrude(section, z0));
+  // Slices lap down into the one below so the stack is one solid, not shells
+  // touching on shared planes (see softPrism).
+  const lap = Math.min(0.05, rr / 20);
+  for (let i = 0; i < n; i++) {
+    const zA = z0 + rr * Math.sin(((i / n) * Math.PI) / 2);
+    const zB = z0 + rr * Math.sin((((i + 1) / n) * Math.PI) / 2);
+    const inset = rr - rr * Math.cos((((i + 1) / n) * Math.PI) / 2);
+    const sec = section.offset(-inset, 'Round', 2, 32);
+    if (sec.isEmpty()) break;
+    const base = i > 0 || z0 > 1e-6 ? zA - lap : zA;
+    parts.push(m.Manifold.extrude(sec, zB - base).translate([0, 0, base]));
+  }
+
+  // The original outline in a uniform grid of cells about r/2 across, for the
+  // distance in from it. Numeric keys: this runs once per vertex.
+  const segs: number[] = [];
+  for (const ring of section.toPolygons()) {
+    for (let k = 0; k < ring.length; k++) {
+      const a = ring[k]!, b = ring[(k + 1) % ring.length]!;
+      segs.push(a[0], a[1], b[0], b[1]);
+    }
+  }
+  const bb = section.bounds();
+  const cell = Math.max(0.25, rr / 2);
+  const gx0 = bb.min[0] - cell, gy0 = bb.min[1] - cell;
+  const nx = Math.ceil((bb.max[0] - gx0) / cell) + 2;
+  const ny = Math.ceil((bb.max[1] - gy0) / cell) + 2;
+  const buckets: number[][] = Array.from({ length: nx * ny }, () => []);
+  for (let s = 0; s < segs.length; s += 4) {
+    const cx0 = Math.floor((Math.min(segs[s]!, segs[s + 2]!) - gx0) / cell);
+    const cx1 = Math.floor((Math.max(segs[s]!, segs[s + 2]!) - gx0) / cell);
+    const cy0 = Math.floor((Math.min(segs[s + 1]!, segs[s + 3]!) - gy0) / cell);
+    const cy1 = Math.floor((Math.max(segs[s + 1]!, segs[s + 3]!) - gy0) / cell);
+    for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) buckets[cy * nx + cx]!.push(s);
+  }
+  // Nothing in the band stands further in than r, so the search stops there.
+  const reach = Math.ceil(rr / cell);
+  const inFrom = (x: number, y: number) => {
+    const cx = Math.floor((x - gx0) / cell), cy = Math.floor((y - gy0) / cell);
+    let best = rr * rr;
+    for (let j = Math.max(0, cy - reach); j <= Math.min(ny - 1, cy + reach); j++) {
+      for (let i = Math.max(0, cx - reach); i <= Math.min(nx - 1, cx + reach); i++) {
+        for (const s of buckets[j * nx + i]!) {
+          const ax = segs[s]!, ay = segs[s + 1]!;
+          const dx = segs[s + 2]! - ax, dy = segs[s + 3]! - ay;
+          const l2 = dx * dx + dy * dy;
+          let u = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
+          u = u < 0 ? 0 : u > 1 ? 1 : u;
+          const ex = ax + dx * u - x, ey = ay + dy * u - y;
+          const d2 = ex * ex + ey * ey;
+          if (d2 < best) best = d2;
+        }
+      }
+    }
+    return Math.sqrt(best);
+  };
+  // The stack's ledges are triangulated with long slivers whose corners all
+  // sit on one ring -- no vertex inside them to bend onto the round. The
+  // rings already sample the curve across the rim, so the refine only has to
+  // break those slivers up along it; the simplify merges the flat faces back.
+  const refined = m.Manifold.union(parts).refineToLength(opts.refine ?? Math.max(0.4, rr / 2));
+  const lifted = refined.warp((v) => {
+    if (v[2] <= z0 + 1e-9 || v[2] >= len - 1e-9) return;
+    const d = inFrom(v[0], v[1]);
+    v[2] = z0 + Math.sqrt(Math.max(0, rr * rr - (rr - d) * (rr - d)));
+  });
+  return lifted.simplify(0.005);
+}

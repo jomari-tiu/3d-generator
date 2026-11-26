@@ -1,8 +1,8 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
-import { dropSlivers, filletProfile } from '../../core/kernel/primitives';
+import { dropSlivers, filletProfile, roundedTopPrism } from '../../core/kernel/primitives';
 import { serialize } from '../../core/kernel/serialize';
 import type { BuildCtx, BuildResult, Generator, Issue, Params, Part } from '../../core/params/types';
-import { EmptyTextError, hasThinStrokes, missingCharacters, textOutline } from '../../core/text/textSolid';
+import { DEFAULT_TOLERANCE, EmptyTextError, hasThinStrokes, missingCharacters, textOutline } from '../../core/text/textSolid';
 import {
   countersLost,
   islandBridges,
@@ -16,6 +16,7 @@ import {
 } from './lettering';
 import { buildRing } from './ring';
 import { keychainGroups, keychainParams } from './schema';
+import { tagOutline, waveFor, withTab, type TagShape } from './tagShape';
 
 /**
  * Lettering keychain: the word itself is the object.
@@ -113,6 +114,15 @@ function box2(m: ManifoldToplevel, x0: number, x1: number, y0: number, y1: numbe
  * islands are whatever pieces of tag come out separate from the main one, so
  * any font and any glyph are handled the same way.
  */
+/**
+ * The rounded-top settings for a build. A draft build -- the app asks for one
+ * while a slow model is being dragged about -- gets a coarser round, about a
+ * quarter of the cost; the fine build on release puts the full one back.
+ */
+function roundOpts(tolerance: number): { steps?: number; refine?: number } {
+  return tolerance > DEFAULT_TOLERANCE ? { steps: 3, refine: 1.5 } : {};
+}
+
 function buildTag(
   m: ManifoldToplevel,
   p: Params,
@@ -120,27 +130,49 @@ function buildTag(
   direction: Direction,
   letterCount: number,
   issues: Issue[],
+  tolerance: number,
 ): BuildResult {
   const thickness = Number(p.thickness);
-  const margin = Number(p.tagMargin ?? 5);
   const ringMode = String(p.ring);
   const holeD = Number(p.ringHole);
   const wall = Number(p.ringWall);
-  const engrave = String(p.tagCut) === 'engrave';
+  const cutMode = String(p.tagCut);
+  const engrave = cutMode === 'engrave';
+  const raised = cutMode === 'raised';
+  // Printed apart from the tag and pressed into a pocket in it.
+  const separate = cutMode === 'separate';
   const nozzle = Number(p.nozzle);
+  const shape = (String(p.tagShape ?? 'rounded') as TagShape);
+  const wave = waveFor(shape, Number(p.edgeSize ?? 0));
+  // A waved edge dips in by its depth, which would come out of the margin.
+  const margin = Number(p.tagMargin ?? 5) + (wave ? wave.depth : 0);
+  // The plain rounded tag keeps its hole inside the tag; every shaped one
+  // hangs it from a round tab out past the end.
+  const tabbed = shape !== 'rounded';
   const b = word.bounds();
+  const vertical = direction === 'vertical' || ringMode === 'top';
+
+  // Along the tag, a pill's round ends would clip the corners of the
+  // lettering, so it reaches further past them: far enough that the word's
+  // corner sits half a margin inside the curve.
+  let alongMargin = margin;
+  if (shape === 'pill') {
+    const across = (vertical ? b.max[0] - b.min[0] : b.max[1] - b.min[1]) / 2;
+    const r = across + margin;
+    const dx = Math.sqrt(Math.max(0, (r - margin / 2) ** 2 - across ** 2));
+    alongMargin = r - dx;
+  }
 
   // The tag: the lettering plus a margin all round, lengthened at the hole
   // end by the hole and the wall beyond it. The margin is what then sits
   // between the hole and the first letter.
-  let x0 = b.min[0] - margin;
-  let x1 = b.max[0] + margin;
-  let y0 = b.min[1] - margin;
-  let y1 = b.max[1] + margin;
-  const extra = holeD + wall;
+  let x0 = b.min[0] - (vertical ? margin : alongMargin);
+  let x1 = b.max[0] + (vertical ? margin : alongMargin);
+  let y0 = b.min[1] - (vertical ? alongMargin : margin);
+  let y1 = b.max[1] + (vertical ? alongMargin : margin);
+  const extra = tabbed ? holeD + wall * 2 : holeD + wall;
   // Longer than the lettering needs: the tag grows equally at both ends, so
   // the word stays centred and the hole stays at its end.
-  const vertical = direction === 'vertical' || ringMode === 'top';
   const fitted = (vertical ? y1 - y0 : x1 - x0) + (ringMode === 'none' ? 0 : extra);
   const pad = Math.max(0, Number(p.tagLength ?? 0) - fitted) / 2;
   if (vertical) {
@@ -150,38 +182,96 @@ function buildTag(
     x0 -= pad;
     x1 += pad;
   }
+  const atEnd = ringMode === 'end';
   let hole: CrossSection | null = null;
-  if (ringMode !== 'none') {
-    const atEnd = ringMode === 'end';
-    const cx = (b.min[0] + b.max[0]) / 2;
-    const cy = (b.min[1] + b.max[1]) / 2;
-    let at: [number, number];
-    if (vertical) {
-      if (atEnd) {
-        y0 -= extra;
-        at = [cx, y0 + wall + holeD / 2];
-      } else {
-        y1 += extra;
-        at = [cx, y1 - wall - holeD / 2];
-      }
-    } else if (atEnd) {
-      x1 += extra;
-      at = [x1 - wall - holeD / 2, cy];
+  let blank: CrossSection;
+  if (tabbed) {
+    const body = tagOutline(m, shape, { x0, x1, y0, y1 }, Number(p.tagCorner ?? 4), wave);
+    if (ringMode === 'none') {
+      blank = body;
     } else {
-      x0 -= extra;
-      at = [x0 + wall + holeD / 2, cy];
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      const edge: [number, number] = vertical ? [cx, atEnd ? y0 : y1] : [atEnd ? x1 : x0, cy];
+      const dir: [number, number] = vertical ? [0, atEnd ? -1 : 1] : [atEnd ? 1 : -1, 0];
+      const tab = withTab(m, body, edge, dir, holeD, wall, wave ? wave.depth : 0);
+      hole = tab.hole;
+      blank = tab.solid.subtract(tab.hole);
     }
-    hole = m.CrossSection.circle(holeD / 2, 48).translate(at);
+  } else {
+    if (ringMode !== 'none') {
+      const cx = (b.min[0] + b.max[0]) / 2;
+      const cy = (b.min[1] + b.max[1]) / 2;
+      let at: [number, number];
+      if (vertical) {
+        if (atEnd) {
+          y0 -= extra;
+          at = [cx, y0 + wall + holeD / 2];
+        } else {
+          y1 += extra;
+          at = [cx, y1 - wall - holeD / 2];
+        }
+      } else if (atEnd) {
+        x1 += extra;
+        at = [x1 - wall - holeD / 2, cy];
+      } else {
+        x0 -= extra;
+        at = [x0 + wall + holeD / 2, cy];
+      }
+      hole = m.CrossSection.circle(holeD / 2, 48).translate(at);
+    }
+    const tag = tagOutline(m, 'rounded', { x0, x1, y0, y1 }, Number(p.tagCorner ?? 4), null);
+    blank = hole ? tag.subtract(hole) : tag;
   }
-  const r = Math.min(Number(p.tagCorner ?? 4), (x1 - x0) / 2 - 0.01, (y1 - y0) / 2 - 0.01);
-  let tag = box2(m, x0, x1, y0, y1);
-  if (r > 0) tag = tag.offset(-r, 'Round', 2, 48).offset(r, 'Round', 2, 48);
-  const blank = hole ? tag.subtract(hole) : tag;
 
   let solid: Manifold;
   let pieces = 1;
   let bridgeCount = 0;
-  if (engrave) {
+  let lettering: Manifold | null = null;
+  // Where the separate letters sit in the assembled preview: down in their
+  // pocket. They are built standing on z = 0 so they export flat.
+  let seatZ = 0;
+  let recess = 0;
+  if (separate) {
+    const rise = Number(p.letterHeight);
+    const asked = Number(p.letterRecess ?? 1);
+    recess = Math.max(0.4, Math.min(asked, thickness - 0.8));
+    if (recess < asked - 1e-9) {
+      issues.push({
+        level: 'warn',
+        message: `The recess is cut to ${recess.toFixed(1)} mm to leave 0.8 mm of tag under the letters. Thicken the tag for a deeper one.`,
+        paramIds: ['letterRecess', 'thickness'],
+      });
+    }
+    // The pocket is the word grown by the clearance; the letters are the word
+    // itself, so they drop in with that gap all round.
+    const pocket = word.offset(Number(p.letterClearance ?? 0.15), 'Round', 2, 32);
+    solid = blank.extrude(thickness).subtract(pocket.extrude(recess + 1).translate([0, 0, thickness - recess]));
+    lettering = dropSlivers(
+      m,
+      roundedTopPrism(m, word, recess + rise, Math.min(Number(p.topFillet ?? 0), rise), roundOpts(tolerance)),
+      SLIVER,
+    );
+    seatZ = thickness - recess;
+    if (hasThinStrokes(word, nozzle)) {
+      issues.push({
+        level: 'warn',
+        message: `Some letter strokes are thinner than the ${nozzle} mm nozzle and may not print. Increase the letter height or pick a bolder font.`,
+        paramIds: ['font', 'fontSize'],
+      });
+    }
+  } else if (raised) {
+    solid = blank.extrude(thickness);
+    const rise = Number(p.letterHeight);
+    lettering = dropSlivers(m, roundedTopPrism(m, word, thickness + rise, Math.min(Number(p.topFillet ?? 0), rise), roundOpts(tolerance)).subtract(solid), SLIVER);
+    if (hasThinStrokes(word, nozzle)) {
+      issues.push({
+        level: 'warn',
+        message: `Some letter strokes are thinner than the ${nozzle} mm nozzle and may not print. Increase the letter height or pick a bolder font.`,
+        paramIds: ['font', 'fontSize'],
+      });
+    }
+  } else if (engrave) {
     const depth = Math.min(Number(p.engraveDepth ?? 1.2), thickness - 0.6);
     solid = blank.extrude(thickness).subtract(word.extrude(depth + 1).translate([0, 0, thickness - depth]));
   } else {
@@ -214,26 +304,58 @@ function buildTag(
   }
 
   const bb = solid.boundingBox();
+  const height = raised || separate ? thickness + Number(p.letterHeight) : thickness;
   const readouts: Record<string, string> = {
-    Size: `${(bb.max[0] - bb.min[0]).toFixed(1)} x ${(bb.max[1] - bb.min[1]).toFixed(1)} x ${thickness.toFixed(1)} mm`,
+    Size: `${(bb.max[0] - bb.min[0]).toFixed(1)} x ${(bb.max[1] - bb.min[1]).toFixed(1)} x ${height.toFixed(1)} mm`,
     Letters: String(letterCount),
-    Cut: engrave ? 'Engraved into the face' : `Through, ${bridgeCount} stencil ${bridgeCount === 1 ? 'bridge' : 'bridges'}`,
+    Cut: separate
+      ? `Separate letters, ${Number(p.letterHeight).toFixed(1)} mm proud in a ${recess.toFixed(1)} mm recess`
+      : raised
+      ? `Raised ${Number(p.letterHeight).toFixed(1)} mm`
+      : engrave
+        ? 'Engraved into the face'
+        : `Through, ${bridgeCount} stencil ${bridgeCount === 1 ? 'bridge' : 'bridges'}`,
     Pieces: pieces === 1 ? 'One - it holds together' : `${pieces} - see the errors`,
   };
   if (hole) readouts['Hole'] = `${holeD} mm`;
-  return {
-    parts: [
-      {
-        id: 'tag',
-        name: 'Tag',
-        mesh: serialize(solid),
-        color: String(p.plateColor),
-        orientationNote: 'Prints flat on its back, face up. No supports.',
-      },
-    ],
-    issues,
-    readouts,
-  };
+  const parts: Part[] = [
+    {
+      id: 'tag',
+      name: 'Tag',
+      mesh: serialize(solid),
+      color: String(p.plateColor),
+      ...(raised ? { group: 'keychain' } : {}),
+      ...(separate ? { file: 'base' } : {}),
+      orientationNote: separate
+        ? 'Prints flat on its back, face up, on its own. No supports. The letters press into the recess afterwards.'
+        : 'Prints flat on its back, face up. No supports.',
+    },
+  ];
+  if (lettering && separate) {
+    // Its own object, not grouped with the tag: the plate lays it out apart,
+    // flat on its back, to print in any colour and press in after.
+    parts.push({
+      id: 'letters',
+      name: 'Letters',
+      mesh: serialize(lettering),
+      color: String(p.letterColor),
+      assembly: [0, 0, seatZ],
+      file: 'name',
+      smooth: Number(p.topFillet ?? 0) > 0,
+      orientationNote: 'Print flat, as laid out, then press each letter into its place in the recess - a drop of glue if one is loose.',
+    });
+  } else if (lettering) {
+    parts.push({
+      id: 'lettering',
+      name: 'Lettering',
+      mesh: serialize(lettering),
+      color: String(p.letterColor),
+      group: 'keychain',
+      smooth: Number(p.topFillet ?? 0) > 0,
+      orientationNote: 'Stands on the tag. A filament change at that layer gives it its own colour.',
+    });
+  }
+  return { parts, issues, readouts };
 }
 
 /**
@@ -395,7 +517,11 @@ function buildInitial(
   // The name is extruded from the bed and has the initial cut out of it, so
   // past the letter's edge it is a column down to the bed, not an overhang.
   const base = (ring ? plate.subtract(ring.hole) : plate).extrude(thickness);
-  const nameSolid = dropSlivers(m, nameSection.extrude(thickness + rise).subtract(base), SLIVER);
+  const nameSolid = dropSlivers(
+    m,
+    roundedTopPrism(m, nameSection, thickness + rise, Math.min(Number(p.topFillet ?? 0), rise), roundOpts(ctx.tolerance)).subtract(base),
+    SLIVER,
+  );
   const parts: Part[] = [
     {
       id: 'initial',
@@ -411,10 +537,10 @@ function buildInitial(
       mesh: serialize(nameSolid),
       color: String(p.letterColor),
       group: 'keychain',
+      smooth: Number(p.topFillet ?? 0) > 0,
       orientationNote: 'Stands on the initial, and runs down to the bed past its edges. A filament change at the top of the initial gives the name its own colour.',
     },
   ];
-
   const b = connected.bounds();
   const readouts: Record<string, string> = {
     Size: `${(b.max[0] - b.min[0]).toFixed(1)} x ${(b.max[1] - b.min[1]).toFixed(1)} x ${(thickness + rise).toFixed(1)} mm`,
@@ -523,7 +649,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
     : layout.letters;
   const word = reshaped ? m.CrossSection.union(letters.map((l) => l.section)) : layout.word;
 
-  if (style === 'tag') return buildTag(m, p, word, direction, letters.length, issues);
+  if (style === 'tag') return buildTag(m, p, word, direction, letters.length, issues, ctx.tolerance);
   if (style === 'initial') return buildInitial(m, p, ctx, letters, issues);
 
   // ------------------------------------------------------------- 2D bodies
@@ -687,7 +813,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
     // at the top of the one below is a knife-edge contact, and this way the
     // overlap is real before the cut takes it away.
     const haloFull = body.halo ? body.halo.extrude(rimTop) : null;
-    const letterFull = word.extrude(rimTop + letterHeight);
+    const letterFull = roundedTopPrism(m, word, rimTop + letterHeight, Math.min(Number(p.topFillet ?? 0), letterHeight), roundOpts(ctx.tolerance));
 
     parts.push({
       id: 'backing',
@@ -715,6 +841,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
       mesh: serialize(dropSlivers(m, letterFull.subtract(haloFull ?? plate), SLIVER)),
       color: letterColor,
       group: 'keychain',
+      smooth: Number(p.topFillet ?? 0) > 0,
       orientationNote: 'Stands on the backing. A filament change at that layer gives it its own colour.',
     });
   }
@@ -739,6 +866,7 @@ export const keychainGenerator: Generator = {
   tagline: 'Names and words as keyrings, welded into one solid piece',
   highlights: [
     'Cut-out, Backed, Layered, Tag, or a name across a big initial',
+    'Pill, scalloped and crinkle-cut tags with raised letters',
     'Reads across, or stacked one letter per row',
     'Letters welded by real contact, not by eye',
     'Integrated keyring eye at either end',
@@ -852,6 +980,40 @@ export const keychainGenerator: Generator = {
         fontSize: 22, thickness: 3, tagCut: 'engrave', engraveDepth: 1.2, tagMargin: 6, tagCorner: 4, tagLength: 72,
         ring: 'start', ringHole: 4.5, ringWall: 2.5,
         plateColor: '#7fd8c4',
+      },
+    },
+    {
+      // Bubbly letters raised on a scalloped tag, hung from a round tab.
+      label: 'Mia - scalloped tag, white on lilac',
+      values: {
+        style: 'tag', text: 'Mia', font: 'nunito-extrabold', direction: 'horizontal',
+        fontSize: 16, weight: 0.6, letterSpacing: 0.4, thickness: 3,
+        tagShape: 'scallop', edgeSize: 0, tagCut: 'raised', letterHeight: 1.2,
+        tagMargin: 4, tagCorner: 10, tagLength: 0,
+        ring: 'start', ringHole: 5, ringWall: 2.5,
+        plateColor: '#b98bb4', letterColor: '#fbfbfb',
+      },
+    },
+    {
+      label: 'HOME - crinkle-cut tag, navy on sage',
+      values: {
+        style: 'tag', text: 'HOME', font: 'changa-one', direction: 'horizontal',
+        fontSize: 12, weight: 0.2, letterSpacing: 0.4, thickness: 3,
+        tagShape: 'crinkle', edgeSize: 0, tagCut: 'raised', letterHeight: 1,
+        tagMargin: 3.5, tagCorner: 2, tagLength: 0,
+        ring: 'start', ringHole: 5, ringWall: 2.5,
+        plateColor: '#a9c4ad', letterColor: '#1f2b4d',
+      },
+    },
+    {
+      label: 'KEYS - pill tag, white on terracotta',
+      values: {
+        style: 'tag', text: 'KEYS', font: 'bowlby-one-sc', direction: 'horizontal',
+        fontSize: 13, weight: 0.4, letterSpacing: 0.6, thickness: 3,
+        tagShape: 'pill', tagCut: 'raised', letterHeight: 1.2,
+        tagMargin: 4, tagLength: 0,
+        ring: 'start', ringHole: 5, ringWall: 2.5,
+        plateColor: '#d0603f', letterColor: '#fbfbfb',
       },
     },
     {

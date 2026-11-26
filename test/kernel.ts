@@ -32,6 +32,7 @@ export const FONT_IDS = [
   'bebas-neue',
   'nunito-extrabold',
   'pacifico',
+  'cute-dino',
 ] as const;
 
 const fonts = new Map<string, Font>();

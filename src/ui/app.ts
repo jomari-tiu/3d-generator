@@ -1,6 +1,6 @@
 import { BuildRunner, TOLERANCE, type BuildOutcome, type BuildRequest } from '../core/build/runner';
 import { layAssembled, packPlates, type LaidOutPart, type PlateSet } from '../core/build/layout';
-import { write3mfBundle, writeStlBundle } from '../core/export/bundle';
+import { write3mfBundle, write3mfFiles, writeStlBundle } from '../core/export/bundle';
 import { download, safeFilename } from '../core/export/download';
 import { write3MF } from '../core/export/threemf';
 import { writeBinarySTL } from '../core/export/stl';
@@ -795,6 +795,8 @@ export class App {
     }
 
     const shown = (id: string): boolean => this.solo === null || basePartId(id) === this.solo;
+    const smoothIds = new Set(result.parts.filter((part) => part.smooth).map((part) => part.id));
+    const smooth = (id: string): boolean => smoothIds.has(basePartId(id));
 
     if (this.preview === 'whole') {
       this.viewer.setParts(
@@ -804,6 +806,7 @@ export class App {
           geometry: assembledToBufferGeometry(part.mesh, part.assembly, part.pose, this.exploded ? part.explode : undefined),
           color: part.color,
           visible: shown(part.id),
+          smooth: smooth(part.id),
         })),
       );
     } else if (this.lastPlates) {
@@ -820,6 +823,7 @@ export class App {
             geometry: laidOutToBufferGeometry(part, Viewer.plateOriginX(bedX, n, i)),
             color: part.color,
             visible: shown(part.id),
+            smooth: smooth(part.id),
           })),
         ),
       );
@@ -1006,6 +1010,16 @@ export class App {
     return this.exportLayout === 'assembled' ? 1 : (this.lastPlates?.plates.length ?? 1);
   }
 
+  /** The export file a laid-out part belongs in, as its generator declared. */
+  private fileOf(part: LaidOutPart): string | undefined {
+    return this.lastResult?.parts.find((p) => p.id === basePartId(part.id))?.file;
+  }
+
+  /** The distinct export files these parts ask for; one or none means one file. */
+  private filesOf(parts: readonly LaidOutPart[]): string[] {
+    return [...new Set(parts.map((p) => this.fileOf(p)).filter((f): f is string => !!f))];
+  }
+
   /** Assembled files say so in their name -- the two are not interchangeable. */
   private exportName(): string {
     const base = this.baseName();
@@ -1025,10 +1039,12 @@ export class App {
       return;
     }
 
+    const separate = this.filesOf(parts).length > 1;
     download(
       writeStlBundle(parts, {
         title: `${this.gen.name} - ${base}`,
         notes: this.printNotes(),
+        ...(separate ? { base, fileOf: (part: LaidOutPart) => this.fileOf(part) } : {}),
       }),
       `${base}-stl.zip`,
       'application/zip',
@@ -1045,6 +1061,20 @@ export class App {
       // A missing thumbnail is cosmetic; never block the export on it.
     }
     const title = `${this.gen.name} - ${this.exportName()}`;
+    // Separate prints -- a tag and the letters pressed into it -- one 3MF each.
+    if (this.plateCount() === 1 && this.filesOf(parts).length > 1) {
+      download(
+        write3mfFiles(parts, (part) => this.fileOf(part) ?? 'model', {
+          title,
+          base: this.exportName(),
+          notes: this.printNotes(),
+          thumbnail,
+        }),
+        `${this.exportName()}-3mf.zip`,
+        'application/zip',
+      );
+      return;
+    }
     if (this.plateCount() > 1) {
       download(
         write3mfBundle(parts, {

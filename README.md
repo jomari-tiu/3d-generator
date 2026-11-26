@@ -9,7 +9,8 @@ The generators so far:
 - **Name tag** — lettering on a plate, with five ready-made school-tag shapes and an optional
   grade-and-section line under the name.
 - **Lettering keychain** — a word as the keychain itself: solid welded letters, or letters on a
-  backing that follows their outline. Reads across or stacked.
+  backing that follows their outline. Reads across or stacked. Or raised letters on a pill,
+  scalloped or crinkle-cut tag that hangs from a round tab.
 - **Key clicker** — a row of keyboard keys on a keychain. Spell anything, press them, they click.
 - **Building miniature** — a scale model building at 1:144 or 1:100, designed in feet and inches: real floor
   slabs, 8-to-10 ft storeys, rooms laid out by plan and a stair core through every floor. Five

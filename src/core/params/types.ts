@@ -180,6 +180,20 @@ export interface Part {
    * co-located instead of packing them apart.
    */
   readonly group?: string;
+  /**
+   * Which export file this part goes in, when a model is several separate
+   * prints rather than one -- a tag and the letters that press into it, each
+   * printed on its own in its own colour. Parts naming different files are
+   * exported as one 3MF (or STL) each, named `<model>-<file>`. Leave it unset
+   * and everything goes in one file, as before.
+   */
+  readonly file?: string;
+  /**
+   * A deliberately curved surface -- rounded letter tops, say. The viewer's
+   * crease outlines are there to make faceted mechanical parts legible; on a
+   * smooth part they only pick out the tiny facets the curve is made of.
+   */
+  readonly smooth?: boolean;
 }
 
 export interface Issue {

@@ -27,6 +27,14 @@ const hasLines = (v: Record<string, unknown>) => /\S[^\n]*\n[^\n]*\S/.test(Strin
 /** The word is cut into a plain tag rather than being the keychain's shape. */
 const isTag = (v: Record<string, unknown>) => v.style === 'tag';
 /**
+ * A tag with the letters standing up off its face, in their own colour --
+ * built on, or printed apart and pressed into a recess.
+ */
+const isRaisedTag = (v: Record<string, unknown>) => isTag(v) && (v.tagCut === 'raised' || v.tagCut === 'separate');
+const isSeparateTag = (v: Record<string, unknown>) => isTag(v) && v.tagCut === 'separate';
+/** A tag whose edge is waved rather than plain. */
+const isWavyTag = (v: Record<string, unknown>) => isTag(v) && (v.tagShape === 'scallop' || v.tagShape === 'crinkle');
+/**
  * Tightening decides the spacing itself -- it pulls every letter up to real
  * contact -- so while it is on, the spacing sliders would be controls that do
  * nothing. The overlap is the spacing control in that mode.
@@ -219,8 +227,18 @@ export const keychainParams: readonly ParamSpec[] = [
     max: 4,
     step: 0.2,
     default: 1.2,
-    visibleIf: (v) => isBacked(v) || isInitial(v),
+    visibleIf: (v) => isBacked(v) || isInitial(v) || isRaisedTag(v),
     help: 'Height of the lettering above the backing, or of the name above the initial. Also the layer a filament swap belongs at.',
+  }),
+  num('topFillet', 'Rounded letter tops', {
+    group: 'body',
+    unit: 'mm',
+    min: 0,
+    max: 4,
+    step: 0.1,
+    default: 0,
+    visibleIf: (v) => isBacked(v) || isInitial(v) || isRaisedTag(v),
+    help: 'Rounds the top edge of the raised letters, where the face meets the side, for a soft pillowy look. Capped at the height the letters stand up.',
   }),
   num('rimHeight', 'Halo stands up', {
     group: 'body',
@@ -298,15 +316,44 @@ export const keychainParams: readonly ParamSpec[] = [
   }),
 
   // -------------------------------------------------------------------- tag
+  choice('tagShape', 'Tag shape', {
+    group: 'tag',
+    default: 'rounded',
+    options: [
+      { value: 'rounded', label: 'Rounded rectangle, hole inside' },
+      { value: 'pill', label: 'Pill, hole in a tab' },
+      { value: 'scallop', label: 'Scalloped edge, hole in a tab' },
+      { value: 'crinkle', label: 'Crinkle-cut edge, hole in a tab' },
+    ],
+    visibleIf: isTag,
+    help: 'Pill, scalloped and crinkle-cut put the hole in a round tab that sticks out from the end, so the whole face is left for the word.',
+  }),
+  num('edgeSize', 'Wave size', {
+    group: 'tag', unit: 'mm', min: 0, max: 15, step: 0.5, default: 0,
+    visibleIf: isWavyTag,
+    help: 'Spacing from one bump in the edge to the next. 0 picks a size that suits the shape: broad scallops, fine crinkles.',
+  }),
   choice('tagCut', 'Letters', {
     group: 'tag',
     default: 'through',
     options: [
       { value: 'through', label: 'Cut right through, stencil style' },
       { value: 'engrave', label: 'Engraved into the face' },
+      { value: 'raised', label: 'Raised off the face, in their own colour' },
+      { value: 'separate', label: 'Separate letters, pressed into a recess' },
     ],
     visibleIf: isTag,
-    help: 'Cut through, the middle of an A, B, D, O, P, Q or R would fall out, so each is held in by a thin bridge across the letter, the way a stencil is.',
+    help: 'Cut through, the middle of an A, B, D, O, P, Q or R would fall out, so each is held in by a thin bridge across the letter, the way a stencil is. Raised letters stand on the tag and take a filament swap.',
+  }),
+  num('letterRecess', 'Recess depth', {
+    group: 'tag', unit: 'mm', min: 0.4, max: 3, step: 0.1, default: 1,
+    visibleIf: isSeparateTag,
+    help: 'How deep the pocket the letters press into goes. The letters are this much taller, so they still stand up by "Letters stand up". At least 0.8 mm of tag is always left under it.',
+  }),
+  num('letterClearance', 'Letter clearance', {
+    group: 'tag', unit: 'mm', min: 0, max: 0.4, step: 0.01, default: 0.15,
+    visibleIf: isSeparateTag,
+    help: 'Gap all round each letter in its pocket. Too tight and it will not press in; too loose and it wants a drop of glue.',
   }),
   num('engraveDepth', 'Engrave depth', {
     group: 'tag', unit: 'mm', min: 0.4, max: 3, step: 0.1, default: 1.2,
@@ -315,7 +362,7 @@ export const keychainParams: readonly ParamSpec[] = [
   }),
   num('bridgeWidth', 'Stencil bridge', {
     group: 'tag', unit: 'mm', min: 0.8, max: 3, step: 0.1, default: 1.4,
-    visibleIf: (v) => isTag(v) && v.tagCut !== 'engrave',
+    visibleIf: (v) => isTag(v) && v.tagCut === 'through',
     help: 'Width of the bridges that hold in the middles of letters like A, O and R.',
   }),
   num('tagMargin', 'Margin round the letters', {
@@ -330,7 +377,7 @@ export const keychainParams: readonly ParamSpec[] = [
   }),
   num('tagCorner', 'Corner radius', {
     group: 'tag', unit: 'mm', min: 0, max: 15, step: 0.5, default: 4,
-    visibleIf: isTag,
+    visibleIf: (v) => isTag(v) && v.tagShape !== 'pill',
   }),
 
   // ------------------------------------------------------------------- ring
@@ -377,7 +424,7 @@ export const keychainParams: readonly ParamSpec[] = [
   }),
 
   // ---------------------------------------------------------------- colours
-  color('letterColor', 'Letters', { group: 'look', default: '#f7f9fb', visibleIf: (v) => !isTag(v) }),
+  color('letterColor', 'Letters', { group: 'look', default: '#f7f9fb', visibleIf: (v) => !isTag(v) || isRaisedTag(v) }),
   color('initialColor', 'Big letter', { group: 'look', default: '#d8322b', visibleIf: isInitial }),
   color('rimColor', 'Halo', { group: 'look', default: '#ffd166', visibleIf: isDouble }),
   color('plateColor', 'Backing', {

@@ -30,6 +30,8 @@ export interface ViewPart {
   readonly geometry: BufferGeometry;
   readonly color: string;
   readonly visible?: boolean;
+  /** A curved part: no crease outlines (see Part.smooth). */
+  readonly smooth?: boolean;
 }
 
 /** Gap between one plate and the next when a model needs several. */
@@ -251,7 +253,7 @@ export class Viewer {
 
   private syncEdges(p: ViewPart, mesh: Mesh): void {
     this.dropEdges(p.id);
-    if (!this.showEdges) return;
+    if (!this.showEdges || p.smooth) return;
     // Outlining silhouette edges is what makes a faceted mechanical part
     // legible; skip it on dense meshes where it costs more than it gives.
     const tris = (p.geometry.getIndex()?.count ?? 0) / 3;

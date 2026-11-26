@@ -13,7 +13,8 @@ export interface FontEntry {
 /**
  * Bundled faces. Heavy weights with closed, chunky counters are what survive
  * being printed at small sizes, which is why the defaults are bolds.
- * All OFL / Apache-2.0; licences sit alongside the files in public/fonts.
+ * OFL / Apache-2.0, plus Cute Dino (free for personal and commercial use);
+ * licences sit alongside the files in public/fonts.
  */
 export const BUNDLED_FONTS: readonly FontEntry[] = [
   { id: 'inter-bold', label: 'Inter Bold', url: 'fonts/inter-bold.woff' },
@@ -25,6 +26,7 @@ export const BUNDLED_FONTS: readonly FontEntry[] = [
   { id: 'changa-one-italic', label: 'Changa One Italic', url: 'fonts/changa-one-italic.ttf' },
   { id: 'bowlby-one-sc', label: 'Bowlby One SC (small caps)', url: 'fonts/bowlby-one-sc.ttf' },
   { id: 'ultra', label: 'Ultra (fat serif)', url: 'fonts/ultra.ttf' },
+  { id: 'cute-dino', label: 'Cute Dino (bubbly)', url: 'fonts/cute-dino.ttf' },
   {
     id: 'architects-daughter',
     label: 'Architects Daughter (handwritten)',

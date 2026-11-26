@@ -40,6 +40,9 @@ describe('text -> solid', () => {
       for (const id of FONT_IDS) {
         const font = loadFont(id);
         for (const text of STRINGS) {
+          // A display face that never drew accents is not broken for it; the
+          // keychain warns about missing glyphs instead.
+          if (missingCharacters(font, text).length > 0) continue;
           const label = `${id} / "${text.slice(0, 12)}"`;
           const section = textOutline(m, font, { text, capHeightMm: 10 });
           expect(section.area(), `${label}: outline area`).toBeGreaterThan(0);

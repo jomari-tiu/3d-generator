@@ -3,7 +3,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { cleanup, kernel } from './kernel';
 import { serialize } from '../src/core/kernel/serialize';
 import { write3MF } from '../src/core/export/threemf';
-import { write3mfBundle, writeStlBundle } from '../src/core/export/bundle';
+import { write3mfBundle, write3mfFiles, writeStlBundle } from '../src/core/export/bundle';
 import { layFlat, packPlate, packPlates } from '../src/core/build/layout';
 import type { Part } from '../src/core/params/types';
 
@@ -203,6 +203,32 @@ describe('plate layout', () => {
           }
         }
       });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('exports separate prints as one 3MF and one STL each, named by file', async () => {
+    const m = await kernel();
+    try {
+      const parts: Part[] = [
+        { id: 'tag', name: 'Tag', mesh: serialize(m.Manifold.cube([60, 20, 3], true)), color: '#78a86b', file: 'base' },
+        { id: 'letters', name: 'Letters', mesh: serialize(m.Manifold.cube([40, 10, 2], true)), color: '#ffffff', file: 'name' },
+      ];
+      const placed = packPlate(parts, [256, 256]).parts;
+      const fileOf = (p: { id: string }) => parts.find((q) => q.id === p.id)!.file!;
+
+      const zip = unzipSync(write3mfFiles(placed, fileOf, { title: 'Keychain - lucia', base: 'lucia' }));
+      expect(Object.keys(zip).filter((n) => n.endsWith('.3mf')).sort()).toEqual(['lucia-base.3mf', 'lucia-name.3mf']);
+      const base = strFromU8(unzipSync(zip['lucia-base.3mf']!)['3D/3dmodel.model']!);
+      const name = strFromU8(unzipSync(zip['lucia-name.3mf']!)['3D/3dmodel.model']!);
+      expect(base).toContain('name="Tag"');
+      expect(base).not.toContain('name="Letters"');
+      expect(name).toContain('name="Letters"');
+      expect(name).not.toContain('name="Tag"');
+
+      const stl = unzipSync(writeStlBundle(placed, { title: 'T', base: 'lucia', fileOf }));
+      expect(Object.keys(stl).filter((n) => n.endsWith('.stl')).sort()).toEqual(['lucia-base.stl', 'lucia-name.stl']);
     } finally {
       cleanup();
     }

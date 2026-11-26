@@ -407,6 +407,122 @@ describe('lettering keychain', () => {
     }
   });
 
+  it('builds pill, scalloped and crinkle-cut tags, each one piece with a tab', async () => {
+    const m = await kernel();
+    try {
+      const base = { style: 'tag', text: 'Mia', font: 'nunito-extrabold', fontSize: 15, thickness: 3, tagMargin: 4 };
+      for (const tagShape of ['pill', 'scallop', 'crinkle']) {
+        for (const tagCut of ['raised', 'through', 'engrave']) {
+          for (const ring of ['start', 'end', 'top', 'none']) {
+            const label = `${tagShape} ${tagCut} ${ring}`;
+            const r = keychainGenerator.build(paramsWith({ ...base, tagShape, tagCut, ring }), ctxFor(m));
+            expect(errorsOf(r), label).toEqual([]);
+            const counts = pieceCounts(r, m);
+            expect(counts.tag, `${label} tag fell apart`).toBe(1);
+            if (tagCut === 'raised') {
+              expect(r.parts.map((q) => q.id), label).toEqual(['tag', 'lettering']);
+              expect(r.parts[1]!.mesh.bbox.max[2], label).toBeCloseTo(3 + 1.2, 3);
+            }
+          }
+        }
+      }
+      // The tab sticks out past the body, so a tabbed tag is longer than the
+      // same tag with no eye by about the hole plus two walls.
+      const withEye = keychainGenerator.build(paramsWith({ ...base, tagShape: 'scallop', tagCut: 'raised', ring: 'start' }), ctxFor(m));
+      const without = keychainGenerator.build(paramsWith({ ...base, tagShape: 'scallop', tagCut: 'raised', ring: 'none' }), ctxFor(m));
+      const len = (r: BuildResult) => r.parts[0]!.mesh.bbox.max[0] - r.parts[0]!.mesh.bbox.min[0];
+      expect(len(withEye) - len(without)).toBeCloseTo(5 + 2 * 2, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rounds the top edge of raised letters, leaving the outline and the base alone', async () => {
+    const m = await kernel();
+    try {
+      const vol = (r: BuildResult, i: number) =>
+        m.Manifold.ofMesh(new m.Mesh({ numProp: r.parts[i]!.mesh.numProp, vertProperties: r.parts[i]!.mesh.position, triVerts: r.parts[i]!.mesh.index })).volume();
+      const base = { style: 'tag', text: 'KEYS', font: 'bowlby-one-sc', fontSize: 13, tagShape: 'pill', tagCut: 'raised', ring: 'start', letterHeight: 1.2 };
+      const flat = keychainGenerator.build(paramsWith(base), ctxFor(m));
+      const soft = keychainGenerator.build(paramsWith({ ...base, topFillet: 1 }), ctxFor(m));
+      expect(errorsOf(soft)).toEqual([]);
+      const a = flat.parts[1]!.mesh.bbox;
+      const b = soft.parts[1]!.mesh.bbox;
+      // Same footprint and the same height: only the rim is taken off.
+      expect(b.max[0] - b.min[0]).toBeCloseTo(a.max[0] - a.min[0], 2);
+      expect(b.max[2]).toBeCloseTo(a.max[2], 3);
+      const ratio = vol(soft, 1) / vol(flat, 1);
+      expect(ratio).toBeLessThan(0.97);
+      expect(ratio).toBeGreaterThan(0.6);
+      // The letters still sit on the tag, each one a single piece.
+      expect(pieceCounts(soft, m).lettering).toBe(pieceCounts(flat, m).lettering);
+      expect(pieceCounts(soft, m).tag).toBe(1);
+
+      // A fillet taller than the letters stand is capped at their height.
+      const huge = keychainGenerator.build(paramsWith({ ...base, topFillet: 4 }), ctxFor(m));
+      expect(errorsOf(huge)).toEqual([]);
+      expect(huge.parts[1]!.mesh.bbox.max[2]).toBeCloseTo(a.max[2], 2);
+
+      // Backed and initial styles take it too.
+      for (const style of ['outline', 'double', 'initial']) {
+        const r = keychainGenerator.build(paramsWith({ style, topFillet: 0.8 }), ctxFor(m));
+        expect(errorsOf(r), style).toEqual([]);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('prints separate letters that drop into a recess in the tag', async () => {
+    const m = await kernel();
+    try {
+      const solidOf = (part: BuildResult['parts'][number]) =>
+        m.Manifold.ofMesh(new m.Mesh({ numProp: part.mesh.numProp, vertProperties: part.mesh.position, triVerts: part.mesh.index }));
+      for (const extra of [{}, { tagShape: 'scallop', topFillet: 0.8 }, { text: 'NETOVATION', tagShape: 'crinkle' }]) {
+        const values = { style: 'tag', text: 'Mia', tagCut: 'separate', thickness: 3, letterHeight: 1.2, letterRecess: 1, letterClearance: 0.15, ...extra };
+        const label = JSON.stringify(extra);
+        const r = keychainGenerator.build(paramsWith(values), ctxFor(m));
+        expect(errorsOf(r), label).toEqual([]);
+        expect(r.parts.map((q) => q.id), label).toEqual(['tag', 'letters']);
+        const [tagPart, lettersPart] = r.parts as [BuildResult['parts'][number], BuildResult['parts'][number]];
+        // Two objects the plate lays out apart: neither is grouped.
+        expect(tagPart.group, label).toBeUndefined();
+        expect(lettersPart.group, label).toBeUndefined();
+        // ...and exported as two files, the base and the name.
+        expect(tagPart.file, label).toBe('base');
+        expect(lettersPart.file, label).toBe('name');
+        // The letters export standing on the bed, recess + rise tall...
+        expect(lettersPart.mesh.bbox.min[2], label).toBeCloseTo(0, 3);
+        expect(lettersPart.mesh.bbox.max[2], label).toBeCloseTo(1 + 1.2, 2);
+        // ...and in the preview sit down in the pocket, on its floor.
+        expect(lettersPart.assembly, label).toEqual([0, 0, 2]);
+        const tag = solidOf(tagPart);
+        const seated = solidOf(lettersPart).translate([0, 0, 2]);
+        expect(seated.intersect(tag).volume(), `${label}: letters clash with the tag`).toBeLessThan(1e-3);
+        // Every letter is held by the pocket: pushed sideways by more than the
+        // clearance, each one runs into the pocket wall.
+        for (const [dx, dy] of [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
+          const pushed = seated.translate([dx!, dy!, 0]).decompose();
+          for (const piece of pushed) {
+            expect(piece.intersect(tag).volume(), `${label}: a letter is loose toward ${dx},${dy}`).toBeGreaterThan(0);
+          }
+        }
+        // Resting on the floor: dropped a hair, every letter hits it.
+        for (const piece of seated.translate([0, 0, -0.05]).decompose()) {
+          expect(piece.intersect(tag).volume(), `${label}: a letter floats`).toBeGreaterThan(0);
+        }
+      }
+
+      // A recess deeper than the tag allows is cut back and said so.
+      const deep = keychainGenerator.build(paramsWith({ style: 'tag', tagCut: 'separate', thickness: 2, letterRecess: 3 }), ctxFor(m));
+      expect(errorsOf(deep)).toEqual([]);
+      expect(deep.issues.some((i) => i.paramIds?.includes('letterRecess'))).toBe(true);
+      expect(deep.parts[1]!.assembly).toEqual([0, 0, 0.8]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('stacks lines, fitted to one width, with the eye on top', async () => {
     const m = await kernel();
     try {

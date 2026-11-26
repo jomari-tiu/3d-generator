@@ -1,0 +1,6 @@
+Cute Dino - by Khurasan Studio (khurasanstudio.com)
+
+From the 'More Info.txt' shipped with the font:
+  "This product 100% free for personal use & commercial use"
+
+Bundled unmodified as public/fonts/cute-dino.ttf.

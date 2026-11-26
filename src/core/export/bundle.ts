@@ -37,7 +37,13 @@ function asMesh(part: LaidOutPart): RawMesh {
  */
 export function writeStlBundle(
   parts: readonly LaidOutPart[],
-  opts: { title: string; notes?: readonly string[] },
+  opts: {
+    title: string;
+    notes?: readonly string[];
+    /** Names each STL `<base>-<file>` for parts that declare their own file. */
+    base?: string;
+    fileOf?: (part: LaidOutPart) => string | undefined;
+  },
 ): Uint8Array {
   const files: Record<string, Uint8Array> = {};
   const plates = plateCount(parts);
@@ -59,7 +65,8 @@ export function writeStlBundle(
   const used = new Map<string, number>();
   let shownPlate = -1;
   for (const part of parts) {
-    const base = part.name.replace(/[\/:*?"<>|]+/g, '-');
+    const file = opts.fileOf?.(part);
+    const base = (file && opts.base ? `${opts.base}-${file}` : part.name).replace(/[\/:*?"<>|]+/g, '-');
     const n = (used.get(base) ?? 0) + 1;
     used.set(base, n);
     const stem = n === 1 ? base : `${base}-${n}`;
@@ -125,3 +132,38 @@ export function write3mfBundle(
   files['README.txt'] = strToU8(lines.join('\r\n') + '\r\n');
   return zipSync(files, { level: 6 });
 }
+
+/**
+ * One 3MF per declared export file, zipped: a model that is several separate
+ * prints -- a tag, and the letters that press into it -- as one file each, so
+ * each opens in the slicer as its own job in its own colour.
+ */
+export function write3mfFiles(
+  parts: readonly LaidOutPart[],
+  fileOf: (part: LaidOutPart) => string,
+  opts: { title: string; base: string; notes?: readonly string[]; thumbnail?: Uint8Array },
+): Uint8Array {
+  const byFile = new Map<string, LaidOutPart[]>();
+  for (const part of parts) {
+    const key = fileOf(part);
+    const list = byFile.get(key) ?? [];
+    list.push(part);
+    byFile.set(key, list);
+  }
+  const files: Record<string, Uint8Array> = {};
+  const lines = [opts.title, '='.repeat(opts.title.length), '', 'Separate prints, one 3MF each:'];
+  for (const [file, members] of byFile) {
+    const name = `${opts.base}-${file}.3mf`.replace(/[\/:*?"<>|]+/g, '-');
+    files[name] = write3MF(members, { title: `${opts.title} - ${file}`, thumbnail: opts.thumbnail });
+    lines.push(`  ${name.padEnd(32)} ${members.map((m) => m.name).join(', ')}`);
+  }
+  if (opts.notes?.length) {
+    lines.push('', 'Printing notes:');
+    for (const note of opts.notes) lines.push(`  - ${note}`);
+  }
+  files['README.txt'] = strToU8(lines.join(CRLF) + CRLF);
+  return zipSync(files, { level: 6 });
+}
+
+/** Readme line endings, for Notepad. */
+const CRLF = String.fromCharCode(13, 10);
