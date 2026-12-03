@@ -8,6 +8,7 @@ import { derive, type Derived } from './geometry';
 import { MOBS, type Mob } from './mobs';
 import { buildBase } from './parts/base';
 import { buildDome, buildKeycap } from './parts/keycap';
+import { clickerColours, FILAMENT_PALETTE, withPartColors } from './colors';
 import { keyClickerParams } from './schema';
 
 /**
@@ -59,7 +60,10 @@ const SHARED: Readonly<Record<string, Partial<ParamSpec>>> = {
   keyring: { label: 'Keyring hole', help: 'A channel through the top back corner of the body, from the top face out the back.' },
   loopDiameter: { label: 'Keyring hole size' },
   material: {},
-  coverColor: {},
+  // No combination on a mob -- its colours are its face -- so the dome
+  // filament is always the user's pick.
+  domeFilament: { visibleIf: (v) => v.switchType === 'printed' },
+  partColors: {},
   partClearance: {},
   stemClearance: {},
   fitOffset: {},
@@ -230,7 +234,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
       id: 'dome',
       name: 'Snap dome',
       mesh: serialize(buildDome(ctx, d)),
-      color: String(p.coverColor),
+      color: clickerColours(p).domes,
       assembly: [0, 0, d.plateTop - d.wellDepth - d.domeH - 0.4],
       pose: FACE_FORWARD,
       orientationNote: 'Print apex up - a shallow cone supports itself.',
@@ -245,7 +249,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
 
   const colours = new Set([mob.body, ...Object.values(mob.palette)]).size;
   return {
-    parts,
+    parts: withPartColors(parts, p),
     issues,
     readouts: {
       Body: `${d.cell.toFixed(1)} wide x ${(d.cell + ABOVE).toFixed(1)} tall x ${d.baseH.toFixed(1)} deep mm`,
@@ -256,6 +260,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
 }
 
 export const mobClickerGenerator: Generator = {
+  partColors: { param: 'partColors', palette: FILAMENT_PALETTE },
   id: 'mob-clicker',
   name: 'Mob clicker',
   family: { id: 'keyclicker', label: 'Mob' },

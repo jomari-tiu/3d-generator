@@ -1,5 +1,7 @@
-import { bool, choice, color, font, num, text } from '../../core/params/dsl';
+import { bool, choice, font, num, text } from '../../core/params/dsl';
 import type { ParamGroup, ParamSpec } from '../../core/params/types';
+import { COMBO_OPTIONS, FILAMENT_OPTIONS } from './colors';
+import { SIZE_SCALE, SIZE_SCALED } from './geometry';
 
 export const keyClickerGroups: readonly ParamGroup[] = [
   { id: 'keys', label: 'Keys & legends', tab: 'Keys' },
@@ -14,9 +16,11 @@ export const keyClickerGroups: readonly ParamGroup[] = [
 const isTray = (v: Record<string, unknown>) => v.baseStyle !== 'cells';
 const isCells = (v: Record<string, unknown>) => v.baseStyle === 'cells';
 const isPrinted = (v: Record<string, unknown>) => v.switchType === 'printed';
+/** Each part's filament picked by hand rather than from a combination. */
+const isCustomColour = (v: Record<string, unknown>) => v.colorCombo === 'custom';
 const isMx = (v: Record<string, unknown>) => (v.switchType ?? 'mx') === 'mx';
 
-export const keyClickerParams: readonly ParamSpec[] = [
+const baseParams: readonly ParamSpec[] = [
   // ------------------------------------------------------------------- keys
   text('text', 'Letters', {
     group: 'keys',
@@ -103,9 +107,11 @@ export const keyClickerParams: readonly ParamSpec[] = [
     min: 4.6,
     max: 7.5,
     step: 0.05,
-    default: 5.57,
+    // 6.4, not the 5.57 of a moulded cap: printed, 5.57 leaves only ~0.7 mm
+    // of wall past the ends of the cross, and that is where it splits.
+    default: 6.4,
     visibleIf: isMx,
-    help: 'The round boss on the underside of the keycap that the cross socket is cut into. Thicker is stronger; it has to stay clear of the switch housing.',
+    help: 'The round boss on the underside of the keycap that the cross socket is cut into. 6.4 leaves about 1.1 mm of wall past the cross; a moulded MX cap is 5.57. Thicker is stronger, but it has to stay clear of the switch housing - drop it back toward 5.57 if a key catches at the bottom of its press.',
   }),
   num('crossArm', 'Cross arm length', {
     group: 'switch',
@@ -129,6 +135,15 @@ export const keyClickerParams: readonly ParamSpec[] = [
   }),
 
   // ---------------------------------------------------------------- keycaps
+  choice('size', 'Size', {
+    group: 'cap',
+    default: 'regular',
+    options: [
+      { value: 'regular', label: 'Regular' },
+      { value: 'big', label: 'Big - everything 1.5x, same switches' },
+    ],
+    help: 'Big scales the keycaps, letters, spacing and body up by half again, and the sizes below change to match. The switches, their sockets, the travel and every fit stay exactly as they are, so it takes the same keyboard switches.',
+  }),
   num('keyPitch', 'Key pitch', {
     group: 'cap',
     unit: 'mm',
@@ -246,6 +261,15 @@ export const keyClickerParams: readonly ParamSpec[] = [
     step: 0.1,
     default: 2,
   }),
+  num('floor', 'Floor thickness', {
+    group: 'body',
+    unit: 'mm',
+    min: 1.6,
+    max: 8,
+    step: 0.1,
+    default: 3,
+    help: 'The bottom of the body, under the switches. It takes every press, and the keyring pulls on it.',
+  }),
   num('endWall', 'End wall', {
     group: 'body',
     unit: 'mm',
@@ -301,10 +325,32 @@ export const keyClickerParams: readonly ParamSpec[] = [
       { value: 'ASA', label: 'ASA' },
     ],
   }),
-  color('bodyColor', 'Body', { group: 'look', default: '#c8a37a' }),
-  color('capColor', 'Keycaps', { group: 'look', default: '#e7cfae' }),
-  color('legendColor', 'Legends', { group: 'look', default: '#5b3a22' }),
-  color('coverColor', 'Snap domes', { group: 'look', default: '#8b93a1', visibleIf: isPrinted }),
+  choice('colorCombo', 'Colour combination', {
+    group: 'look',
+    default: 'latte',
+    options: COMBO_OPTIONS,
+    help: 'Body, keycaps and legends, all from the filaments on hand: black, white, yellow, matte green, matte blue, matte beige and pink. "Mix your own" picks each one.',
+  }),
+  choice('bodyFilament', 'Body', { group: 'look', default: 'beige', options: FILAMENT_OPTIONS, visibleIf: isCustomColour }),
+  choice('capFilament', 'Keycaps', { group: 'look', default: 'white', options: FILAMENT_OPTIONS, visibleIf: isCustomColour }),
+  choice('legendFilament', 'Legends', { group: 'look', default: 'black', options: FILAMENT_OPTIONS, visibleIf: isCustomColour }),
+  choice('domeFilament', 'Snap domes', {
+    group: 'look',
+    default: 'white',
+    options: FILAMENT_OPTIONS,
+    visibleIf: (v) => isPrinted(v) && isCustomColour(v),
+    help: 'Hidden under the keys. A colour combination prints them in the keycap filament.',
+  }),
+
+  // Set from the parts list in the viewer, not from the sidebar.
+  text('partColors', 'Part colours', {
+    group: 'look',
+    default: '',
+    maxLength: 2000,
+    content: false,
+    visibleIf: () => false,
+    help: 'Filaments picked for single parts in the parts list, over the colour combination.',
+  }),
 
   // -------------------------------------------------------------- tolerances
   num('partClearance', 'Fit clearance', {
@@ -381,3 +427,14 @@ export const keyClickerParams: readonly ParamSpec[] = [
     advanced: true,
   }),
 ];
+
+/**
+ * The settings, with room in every size-scaled slider for the big clicker:
+ * its maximum (and a negative minimum) stretched by the biggest size, so a
+ * big value is never clamped back down.
+ */
+export const keyClickerParams: readonly ParamSpec[] = baseParams.map((spec): ParamSpec => {
+  if (spec.type !== 'number' || !(SIZE_SCALED as readonly string[]).includes(spec.id)) return spec;
+  const k = Math.max(...Object.values(SIZE_SCALE));
+  return { ...spec, max: spec.max * k, min: spec.min < 0 ? spec.min * k : spec.min };
+});

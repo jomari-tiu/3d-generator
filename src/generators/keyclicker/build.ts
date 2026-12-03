@@ -1,9 +1,10 @@
 import { serialize } from '../../core/kernel/serialize';
 import type { BuildCtx, BuildResult, Generator, Issue, Params, Part } from '../../core/params/types';
 import { missingCharacters } from '../../core/text/textSolid';
-import { derive, keyPos, legendChars, SWITCHES, type Derived } from './geometry';
+import { derive, keyPos, legendChars, rescaleForSize, SWITCHES, type Derived } from './geometry';
 import { buildBase } from './parts/base';
 import { buildDome, buildKeycap, legendOutline } from './parts/keycap';
+import { clickerColours, FILAMENT_PALETTE, withPartColors } from './colors';
 import { keyClickerGroups, keyClickerParams } from './schema';
 
 function validate(p: Params): Issue[] {
@@ -280,7 +281,10 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
       id: 'base',
       name: 'Body',
       mesh: serialize(buildBase(ctx, d)),
-      color: String(p.bodyColor),
+      color: clickerColours(p).body,
+      // Exported as separate prints, one file per kind of part: body, caps,
+      // letters (and domes). Each is one colour, printed on its own.
+      file: 'body',
       orientationNote: d.sw.hollow
         ? 'Print floor-down, as laid out. The bottom is closed, and the plate bridges the switch cavity once - a short span most printers manage without support.'
         : 'Print wells upward, as laid out. The wells and the dome seats are pockets, so nothing overhangs and nothing needs support.',
@@ -321,8 +325,9 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
       id: `cap-${i}`,
       name: `Keycap ${ch}`,
       mesh: serialize(cap),
-      color: String(p.capColor),
+      color: clickerColours(p).caps,
       group: `key-${i}`,
+      file: 'caps',
       assembly: seat,
       orientation: capOrientation,
       orientationNote: capNote,
@@ -335,7 +340,8 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
         id: `letter-${i}`,
         name: `Letter ${ch}`,
         mesh: serialize(insert),
-        color: String(p.legendColor),
+        color: clickerColours(p).legends,
+        file: 'letters',
         // Shown pressed into its cap.
         assembly: seat,
         orientation: [0, 0, 0],
@@ -347,8 +353,10 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
           id: `legend-${i}`,
           name: `Legend ${ch}`,
           mesh: serialize(insert),
-          color: String(p.legendColor),
+          color: clickerColours(p).legends,
           group: `key-${i}`,
+          // Built onto its cap: one printed object, so it goes in the caps file.
+          file: 'caps',
           // Rides with its cap, or the letter floats where the key used to be.
           assembly: seat,
           // Same orientation as its cap, always: these two are one printed
@@ -374,8 +382,9 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
       id: 'dome',
       name: 'Snap dome',
       mesh: serialize(buildDome(ctx, d)),
-      color: String(p.coverColor),
+      color: clickerColours(p).domes,
       quantity: d.keys,
+      file: 'domes',
       // One dome stands in for all of them in the assembled view: it sits under
       // the first key, in its seat.
       assembly: [...keyPos(d, 0), d.plateTop - d.wellDepth - d.domeH - 0.4],
@@ -395,7 +404,7 @@ function build(p: Params, ctx: BuildCtx): BuildResult {
     });
   }
 
-  return { parts, issues, readouts: readouts(d) };
+  return { parts: withPartColors(parts, p), issues, readouts: readouts(d) };
 }
 
 export const keyClickerGenerator: Generator = {
@@ -431,6 +440,8 @@ export const keyClickerGenerator: Generator = {
     </g>
   </svg>`,
   params: keyClickerParams,
+  partColors: { param: 'partColors', palette: FILAMENT_PALETTE },
+  adjust: rescaleForSize,
   groups: keyClickerGroups,
   fontsNeeded: (p) => (String(p.legendStyle) === 'none' ? [] : [String(p.legendFont)]),
   validate,
@@ -440,10 +451,10 @@ export const keyClickerGenerator: Generator = {
       // Chunky raised letters on soft pillowy keys, in rounded cells.
       label: 'Curvy',
       values: {
-        text: 'CLAIRE', baseStyle: 'cells', legendFont: 'bowlby-one-sc', legendStyle: 'raised',
-        legendSize: 9.5, legendDepth: 1.5, topCurve: 0, capCorner: 1.7, capRound: 2.9,
+        text: 'CLAIRE', baseStyle: 'cells', legendFont: 'bowlby-one-sc', legendStyle: 'separate',
+        legendSize: 9.5, legendDepth: 1, topCurve: 0, capCorner: 1.7, capRound: 2.9,
         keyGap: 0.3, cellRound: 1.5,
-        bodyColor: '#c77ab9', capColor: '#c77ab9', legendColor: '#f5f5f5',
+        colorCombo: 'custom', bodyFilament: 'pink', capFilament: 'pink', legendFilament: 'white',
       },
     },
     {
@@ -451,7 +462,7 @@ export const keyClickerGenerator: Generator = {
       values: {
         text: 'EMILY', baseStyle: 'tray', legendFont: 'roboto-slab-bold', legendStyle: 'inlay',
         legendSize: 9, capHeight: 8, keyDepth: 2.5, capCorner: 1.6,
-        bodyColor: '#e9a2b2', capColor: '#f5f2ea', legendColor: '#e27b97',
+        colorCombo: 'bubblegum',
       },
     },
     {
@@ -459,7 +470,7 @@ export const keyClickerGenerator: Generator = {
       values: {
         text: 'JOY', baseStyle: 'cells', legendFont: 'nunito-extrabold', legendStyle: 'inlay',
         legendSize: 9, capCorner: 3.5, cellCorner: 5, keyDepth: 2,
-        bodyColor: '#ec7a1f', capColor: '#f3e4a8', legendColor: '#ec7a1f',
+        colorCombo: 'sunny',
       },
     },
     {

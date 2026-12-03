@@ -641,3 +641,34 @@ label.upload input.file { display: none; }
 .part-row.solo .part-name { color: var(--accent); }
 
 .part-dl { flex: 0 0 auto; padding: 2px 6px; font-size: 11px; }
+
+/* A part's colour square, clickable where the model lets parts be recoloured. */
+.part-swatch-btn {
+  padding: 0;
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+}
+.part-swatch-btn:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.part-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 4px 7px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.part-pick {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.part-pick:hover { outline: 2px solid var(--line); outline-offset: 1px; }
+.part-pick.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.part-pick-reset { padding: 2px 6px; font-size: 11px; }

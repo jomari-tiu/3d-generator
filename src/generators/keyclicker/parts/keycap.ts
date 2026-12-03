@@ -7,7 +7,7 @@ import { insetSquare, roundedTop } from './rounding';
 
 /**
  * Stem dimensions. The MX cross defaults to the switch's 4.0 x 1.17 mm arms in
- * a 5.57 mm boss (the `crossArm`, `crossSlot` and `stemDiameter` settings),
+ * a 6.4 mm boss (the `crossArm`, `crossSlot` and `stemDiameter` settings),
  * 4 mm deep. The Choc pair is two 1.2 x 3.0 mm posts on 5.7 mm centres, copied
  * from the switch -- `stemClearance` and `fitOffset` are what trim it.
  */

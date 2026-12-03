@@ -1,5 +1,7 @@
 import type { Generator, Params, ParamSpec } from '../../core/params/types';
 import { keyClickerGenerator } from './build';
+import { FILAMENT_PALETTE } from './colors';
+import { rescaleForSize } from './geometry';
 import { keyClickerGroups, keyClickerParams } from './schema';
 
 /**
@@ -67,6 +69,8 @@ export const wasdClickerGenerator: Generator = {
     </g>
   </svg>`,
   params: wasdParams,
+  partColors: { param: 'partColors', palette: FILAMENT_PALETTE },
+  adjust: rescaleForSize,
   groups: keyClickerGroups,
   fontsNeeded: (p) => keyClickerGenerator.fontsNeeded?.(asWasd(p)) ?? [],
   validate: (p) => keyClickerGenerator.validate?.(asWasd(p)) ?? [],
@@ -78,17 +82,17 @@ export const wasdClickerGenerator: Generator = {
       values: {
         text: 'WASD', baseStyle: 'tray', legendFont: 'bowlby-one-sc', legendStyle: 'raised',
         legendSize: 9.5, legendDepth: 1, topCurve: 0, capRound: 1.5,
-        bodyColor: '#1d1f24', capColor: '#2a2d34', legendColor: '#e2343c',
+        colorCombo: 'stealth',
       },
     },
     {
       // The Curvy look from the key clicker, on the movement keys.
       label: 'Curvy WASD',
       values: {
-        text: 'WASD', baseStyle: 'cells', legendFont: 'bowlby-one-sc', legendStyle: 'raised',
-        legendSize: 9.5, legendDepth: 1.5, topCurve: 0, capCorner: 1.7, capRound: 2.9,
+        text: 'WASD', baseStyle: 'cells', legendFont: 'bowlby-one-sc', legendStyle: 'separate',
+        legendSize: 9.5, legendDepth: 1, topCurve: 0, capCorner: 1.7, capRound: 2.9,
         keyGap: 0.3, cellRound: 1.5,
-        bodyColor: '#c77ab9', capColor: '#c77ab9', legendColor: '#f5f5f5',
+        colorCombo: 'custom', bodyFilament: 'pink', capFilament: 'pink', legendFilament: 'white',
       },
     },
   ],

@@ -25,6 +25,7 @@ import {
   styleOf,
 } from '../core/params/validate';
 import { FontRegistry } from '../core/text/fonts';
+import { parsePicks, setPick } from '../core/params/partColors';
 import { GENERATORS, findGenerator, generatorById } from '../generators/registry';
 import { assembledToBufferGeometry, laidOutToBufferGeometry } from '../interop/toBufferGeometry';
 import { Home } from './home';
@@ -128,6 +129,8 @@ export class App {
   private preview: 'whole' | 'parts' = 'whole';
   /** Part shown alone, or null for all of them. */
   private solo: string | null = null;
+  /** Which part's colour picker is open in the parts list, if any. */
+  private colourPickerFor: string | null = null;
   private viewBtns: Partial<Record<'whole' | 'parts', HTMLButtonElement>> = {};
   private partsPanel!: HTMLElement;
   private resetBtn!: HTMLButtonElement;
@@ -543,7 +546,15 @@ export class App {
   // ------------------------------------------------------------------ events
 
   private onParamChange(id: string, value: ParamValue, commit: boolean): void {
-    this.values = coerceAll(this.gen, { ...this.values, [id]: value });
+    const next = coerceAll(this.gen, { ...this.values, [id]: value });
+    if (this.gen.adjust) {
+      // The generator may move other settings with this one; the panel then
+      // has to show them, not just the one the user touched.
+      this.values = coerceAll(this.gen, this.gen.adjust(id, this.values, next));
+      this.panel.setValues(this.values);
+    } else {
+      this.values = next;
+    }
     // A slider drag is one step, recorded when it lets go.
     if (commit) this.recordStep();
     const spec = this.gen.params.find((p) => p.id === id);
@@ -848,9 +859,22 @@ export class App {
       const row = div('part-row');
       if (this.solo === part.id) row.classList.add('solo');
 
-      const swatch = div('part-swatch');
-      swatch.style.background = part.color;
-      row.appendChild(swatch);
+      const recolour = this.gen.partColors;
+      if (recolour && !part.previewOnly) {
+        const swatch = button('', 'part-swatch part-swatch-btn');
+        swatch.style.background = part.color;
+        swatch.title = `Change the ${part.name} colour`;
+        swatch.setAttribute('aria-label', `Change the ${part.name} colour`);
+        swatch.addEventListener('click', () => {
+          this.colourPickerFor = this.colourPickerFor === part.id ? null : part.id;
+          this.renderPartsPanel();
+        });
+        row.appendChild(swatch);
+      } else {
+        const swatch = div('part-swatch');
+        swatch.style.background = part.color;
+        row.appendChild(swatch);
+      }
 
       const qty = part.quantity && part.quantity > 1 ? ` x${part.quantity}` : '';
       const name = button(part.name + qty, 'part-name');
@@ -874,7 +898,33 @@ export class App {
       }
 
       this.partsPanel.appendChild(row);
+      if (recolour && this.colourPickerFor === part.id) this.partsPanel.appendChild(this.colourPicker(part.id, recolour));
     }
+  }
+
+  /** The filaments a single part can be switched to, under its row in the parts list. */
+  private colourPicker(partId: string, recolour: NonNullable<Generator['partColors']>): HTMLElement {
+    const box = div('part-picker');
+    const current = parsePicks(this.values[recolour.param])[partId];
+    const choose = (value: string | null) => {
+      this.colourPickerFor = null;
+      this.onParamChange(recolour.param, setPick(this.values[recolour.param], partId, value), true);
+    };
+    for (const f of recolour.palette) {
+      const b = button('', 'part-pick');
+      b.style.background = f.hex;
+      b.title = f.label;
+      b.setAttribute('aria-label', f.label);
+      if (current === f.value) b.classList.add('on');
+      b.addEventListener('click', () => choose(f.value));
+      box.appendChild(b);
+    }
+    const reset = button('From combination', 'btn btn-hud part-pick-reset');
+    reset.title = 'Back to the colour combination';
+    reset.disabled = !current;
+    reset.addEventListener('click', () => choose(null));
+    box.appendChild(reset);
+    return box;
   }
 
   /**
@@ -1209,12 +1259,26 @@ export class App {
   }
 
   private applyPreset(patch: Params): void {
-    // A preset replaces everything, text included -- except a picture. No
-    // preset can name one (images never leave this machine), so wiping it
-    // would only empty the generator under the user; the dropped-in logo stays.
-    const pictures: Params = {};
-    for (const spec of this.gen.params) if (spec.type === 'image') pictures[spec.id] = this.values[spec.id]!;
-    this.values = coerceAll(this.gen, { ...defaultsOf(this.gen), ...pictures, ...patch });
+    // A preset is a LOOK, not content. It replaces every setting except what
+    // the user put in themselves: a picture -- no preset can name one (images
+    // never leave this machine), so wiping it would only empty the generator
+    // under them -- and the words they typed. Picking "Curvy" after typing
+    // "Ann" should give a curvy Ann, not the preset's sample name. Text that
+    // is only a sample -- the default, or another preset's -- is not the
+    // user's, so it still swaps for the new preset's sample; so does a blank.
+    const defaults = defaultsOf(this.gen);
+    const kept: Params = {};
+    for (const spec of this.gen.params) {
+      const v = this.values[spec.id];
+      if (spec.type === 'image') kept[spec.id] = v!;
+      // Content only: a hidden text setting such as the part colour picks is
+      // part of the look, and a preset starts it afresh.
+      else if (spec.type === 'text' && isContent(spec) && typeof v === 'string' && v.trim() !== '') {
+        const sample = v === defaults[spec.id] || (this.gen.presets ?? []).some((pr) => pr.values[spec.id] === v);
+        if (!sample) kept[spec.id] = v;
+      }
+    }
+    this.values = coerceAll(this.gen, { ...defaults, ...patch, ...kept });
     this.recordStep();
     this.panel.setValues(this.values);
     this.refreshResetState();

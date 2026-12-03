@@ -849,3 +849,190 @@ describe('key clicker travel', () => {
     }
   });
 });
+
+describe('clicker colours', () => {
+  it('prints every part in one of the filaments on hand', async () => {
+    const { COMBOS, FILAMENTS } = await import('../src/generators/keyclicker/colors');
+    const { wasdClickerGenerator } = await import('../src/generators/keyclicker/wasd');
+    const { mobClickerGenerator } = await import('../src/generators/keyclicker/mob');
+    const onHand = new Set(Object.values(FILAMENTS).map((f) => f.hex));
+    const m = await kernel();
+    try {
+      // Legends always stand out from their keycaps.
+      for (const [id, c] of Object.entries(COMBOS)) expect(c.legends, id).not.toBe(c.caps);
+
+      const cases: Params[] = [
+        ...Object.keys(COMBOS).map((colorCombo) => ({ colorCombo, switchType: 'printed' })),
+        { colorCombo: 'custom', bodyFilament: 'blue', capFilament: 'pink', legendFilament: 'yellow', domeFilament: 'green', switchType: 'printed' },
+      ];
+      for (const c of cases) {
+        const r = keyClickerGenerator.build(paramsWith({ text: 'AB', ...c }), ctxFor(m));
+        for (const part of r.parts) expect(onHand.has(part.color), `${JSON.stringify(c)} ${part.id} ${part.color}`).toBe(true);
+      }
+      // A hand-picked mix lands where it was asked for.
+      const mix = keyClickerGenerator.build(paramsWith({ text: 'AB', ...cases[cases.length - 1] }), ctxFor(m));
+      expect(mix.parts.find((q) => q.id === 'base')!.color).toBe(FILAMENTS.blue.hex);
+      expect(mix.parts.find((q) => q.id === 'dome' || q.id.startsWith('dome'))!.color).toBe(FILAMENTS.green.hex);
+
+      // Every preset of every clicker is printable from the shelf too.
+      for (const gen of [keyClickerGenerator, wasdClickerGenerator]) {
+        for (const preset of gen.presets ?? []) {
+          const p = coerceAll(gen, { ...defaultsOf(gen), ...preset.values });
+          const r = gen.build(p, ctxFor(m));
+          for (const part of r.parts) expect(onHand.has(part.color), `${gen.id} / ${preset.label} ${part.id}`).toBe(true);
+        }
+      }
+      // The mob's snap dome, too.
+      const mob = mobClickerGenerator.build(
+        coerceAll(mobClickerGenerator, { ...defaultsOf(mobClickerGenerator), switchType: 'printed', domeFilament: 'pink' }),
+        ctxFor(m),
+      );
+      const dome = mob.parts.find((q) => q.id === 'dome');
+      if (dome) expect(dome.color).toBe(FILAMENTS.pink.hex);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('single-part colours', () => {
+  it('recolours just the parts picked, from the filaments only', async () => {
+    const { FILAMENTS, COMBOS } = await import('../src/generators/keyclicker/colors');
+    const { setPick } = await import('../src/core/params/partColors');
+    const m = await kernel();
+    try {
+      let picks = setPick('', 'cap-1', 'yellow');
+      picks = setPick(picks, 'legend-1', 'blue');
+      picks = setPick(picks, 'base', 'not-a-filament');
+      const r = keyClickerGenerator.build(
+        paramsWith({ text: 'ANN', colorCombo: 'latte', legendStyle: 'raised', partColors: picks }),
+        ctxFor(m),
+      );
+      const colour = (id: string) => r.parts.find((q) => q.id === id)!.color;
+      expect(colour('cap-1')).toBe(FILAMENTS.yellow.hex);
+      expect(colour('legend-1')).toBe(FILAMENTS.blue.hex);
+      // Untouched parts keep the combination; a bad pick is ignored.
+      expect(colour('cap-0')).toBe(FILAMENTS[COMBOS.latte!.caps].hex);
+      expect(colour('cap-2')).toBe(FILAMENTS[COMBOS.latte!.caps].hex);
+      expect(colour('base')).toBe(FILAMENTS[COMBOS.latte!.body].hex);
+      // Clearing a pick puts it back.
+      expect(setPick(picks, 'cap-1', null)).not.toContain('cap-1');
+      // Hidden from the sidebar, and not content: a preset starts it afresh.
+      const spec = keyClickerGenerator.params.find((s) => s.id === 'partColors')!;
+      expect(spec.visibleIf?.({})).toBe(false);
+      expect(spec.content).toBe(false);
+      expect(keyClickerGenerator.partColors?.param).toBe('partColors');
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('clicker export files', () => {
+  it('splits a separate-letter clicker into body, caps and letters, one file each', async () => {
+    const { writeStlBundle, write3mfFiles } = await import('../src/core/export/bundle');
+    const { unzipSync } = await import('fflate');
+    const m = await kernel();
+    try {
+      const curvy = keyClickerGenerator.presets!.find((pr) => pr.label === 'Curvy')!;
+      expect(curvy.values.legendStyle).toBe('separate');
+      const r = keyClickerGenerator.build(paramsWith({ ...curvy.values, text: 'ANN' }), ctxFor(m));
+      expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
+      const files = new Set(r.parts.map((q) => q.file));
+      expect([...files].sort()).toEqual(['body', 'caps', 'letters']);
+      // The letters really are apart from their caps: not grouped with them.
+      for (const q of r.parts.filter((x) => x.file === 'letters')) expect(q.group).toBeUndefined();
+
+      const placed = packPlate(r.parts, [256, 256]).parts;
+      const fileOf = (lp: { id: string }) => r.parts.find((q) => q.id === lp.id.split('#')[0])!.file!;
+      const stl = unzipSync(writeStlBundle(placed, { title: 'T', base: 'ann', fileOf }));
+      expect(Object.keys(stl).filter((n) => n.endsWith('.stl')).sort()).toEqual(['ann-body.stl', 'ann-caps.stl', 'ann-letters.stl']);
+      // All three caps went into the one caps STL: 50 bytes a triangle, plus the header.
+      const capTris = placed.filter((lp) => fileOf(lp) === 'caps').reduce((a, lp) => a + lp.index.length / 3, 0);
+      expect(stl['ann-caps.stl']!.byteLength).toBe(84 + 50 * capTris);
+
+      const threeMf = unzipSync(write3mfFiles(placed, fileOf, { title: 'T', base: 'ann' }));
+      expect(Object.keys(threeMf).filter((n) => n.endsWith('.3mf')).sort()).toEqual(['ann-body.3mf', 'ann-caps.3mf', 'ann-letters.3mf']);
+
+      // Letters built onto the caps stay with them: two files, not three.
+      const raised = keyClickerGenerator.build(paramsWith({ text: 'ANN', legendStyle: 'raised' }), ctxFor(m));
+      expect([...new Set(raised.parts.map((q) => q.file))].sort()).toEqual(['body', 'caps']);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('big clicker', () => {
+  it('rescales the settings themselves, and keeps every switch fit exactly', async () => {
+    const { rescaleForSize, SIZE_SCALED } = await import('../src/generators/keyclicker/geometry');
+    const m = await kernel();
+    try {
+      // What the app does when Size changes: the generator moves the rest.
+      const toBig = (p: Params) =>
+        coerceAll(keyClickerGenerator, keyClickerGenerator.adjust!('size', p, coerceAll(keyClickerGenerator, { ...p, size: 'big' })));
+      const toRegular = (p: Params) =>
+        coerceAll(keyClickerGenerator, keyClickerGenerator.adjust!('size', p, coerceAll(keyClickerGenerator, { ...p, size: 'regular' })));
+
+      for (const switchType of ['mx', 'choc', 'printed']) {
+        const reg = paramsWith({ text: 'ANN', switchType });
+        const big = toBig(reg);
+        // The sliders now read the big numbers -- nothing clamped them back.
+        for (const k of SIZE_SCALED) expect(big[k] as number, `${switchType} ${k}`).toBeCloseTo((reg[k] as number) * 1.5, 9);
+        // And back again lands exactly where it started.
+        const back = toRegular(big);
+        for (const k of SIZE_SCALED) expect(back[k] as number, `${switchType} ${k} round trip`).toBeCloseTo(reg[k] as number, 9);
+
+        const dr = derive(reg);
+        const db = derive(big);
+        for (const k of ['sw', 'stemClear', 'mxBoss', 'mxArm', 'mxSlot', 'travel', 'keyTravel', 'domeR', 'domeH',
+          'clear', 'letterClear', 'keyGap', 'loopD', 'nozzle', 'layer'] as const) {
+          expect(db[k], `${switchType} ${k}`).toEqual(dr[k]);
+        }
+        // A bought switch clips into a plate of a fixed thickness. The printed
+        // switch has none: its keycap sinks into a well that grows with it.
+        if (switchType !== 'printed') {
+          expect(db.plateT, `${switchType} plate`).toEqual(dr.plateT);
+          expect(db.cavityD, `${switchType} cavity`).toEqual(dr.cavityD);
+        }
+        expect(db.keySize).toBeCloseTo(dr.keySize * 1.5, 6);
+        expect(db.pitch).toBeCloseTo(dr.pitch * 1.5, 6);
+      }
+      // Any other change is passed through untouched.
+      const p = paramsWith({ text: 'ANN' });
+      expect(rescaleForSize('keySize', p, { ...p, keySize: 15 })).toEqual({ ...p, keySize: 15 });
+
+      // Builds cleanly, and comes out about half as big again end to end.
+      const r = keyClickerGenerator.build(paramsWith({ text: 'ANN' }), ctxFor(m));
+      const b = keyClickerGenerator.build(toBig(paramsWith({ text: 'ANN' })), ctxFor(m));
+      expect(b.issues.filter((i) => i.level === 'error')).toEqual([]);
+      const len = (x: typeof r) => {
+        const bb = x.parts.find((q) => q.id === 'base')!.mesh.bbox;
+        return bb.max[0] - bb.min[0];
+      };
+      expect(len(b) / len(r)).toBeGreaterThan(1.4);
+      expect(len(b) / len(r)).toBeLessThan(1.55);
+
+      // Every preset, made big, still builds without errors.
+      for (const preset of keyClickerGenerator.presets ?? []) {
+        const big = toBig(coerceAll(keyClickerGenerator, { ...defaultsOf(keyClickerGenerator), ...preset.values }));
+        const res = keyClickerGenerator.build(big, ctxFor(m));
+        expect(res.issues.filter((i) => i.level === 'error').map((i) => i.message), preset.label).toEqual([]);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('body floor', () => {
+  it('defaults to a 3 mm floor, scales with Big, and leaves the mob alone', async () => {
+    const { mobClickerGenerator } = await import('../src/generators/keyclicker/mob');
+    expect(derive(paramsWith({ text: 'AB' })).floorT).toBeCloseTo(3, 9);
+    expect(derive(paramsWith({ text: 'AB', floor: 4.2 })).floorT).toBeCloseTo(4.2, 9);
+    const big = keyClickerGenerator.adjust!('size', paramsWith({ text: 'AB' }), paramsWith({ text: 'AB', size: 'big' }));
+    expect(derive(big).floorT).toBeCloseTo(4.5, 9);
+    // The mob has no floor setting: its body is unchanged by this.
+    expect(mobClickerGenerator.params.some((s) => s.id === 'floor')).toBe(false);
+  });
+});

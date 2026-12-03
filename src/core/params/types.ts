@@ -291,6 +291,23 @@ export interface Generator {
   imagesNeeded?(p: Params): readonly string[];
   /** Cheap cross-field checks, run before building. */
   validate?(p: Params): readonly Issue[];
+  /**
+   * Settings that move together: called when the user changes `id`, with the
+   * values before and after, and returns the values to use instead. A size
+   * switch that rescales every dimension is the case it exists for -- the
+   * sliders then show the real numbers rather than a hidden multiplier.
+   */
+  adjust?(id: string, before: Params, after: Params): Params;
   build(p: Params, ctx: BuildCtx): BuildResult;
   readonly presets?: readonly { readonly label: string; readonly values: Params }[];
+  /**
+   * Lets the parts list in the viewer recolour single parts. `param` is the
+   * hidden text setting the generator keeps the picks in (so they undo, link
+   * and template like any setting); `palette` is what may be picked -- the
+   * filaments actually on hand, not any colour at all.
+   */
+  readonly partColors?: {
+    readonly param: string;
+    readonly palette: readonly { readonly value: string; readonly label: string; readonly hex: string }[];
+  };
 }

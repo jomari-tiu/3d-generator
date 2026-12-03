@@ -235,13 +235,51 @@ export function legendChars(p: Params): string[] {
   return [...String(p.text ?? '')].filter((c) => c.trim().length > 0).slice(0, max);
 }
 
+/** How much bigger each size is than the regular clicker. */
+export const SIZE_SCALE: Readonly<Record<string, number>> = { regular: 1, big: 1.5 };
+
+/**
+ * Everything about the clicker's LOOK, which a bigger size scales: keycaps,
+ * legends, spacing, the body around them. Not here, and so left exactly as it
+ * is: the switch and everything that fits it (the plate cutout, the stem and
+ * its cross socket, the dome, the travel), every clearance, the gap round a
+ * key in its well (a fit, not a proportion), the keyring hole (the same split
+ * ring still has to go through it) and the printer's own nozzle and layer.
+ * A big clicker takes the same keyboard switches as a regular one.
+ */
+export const SIZE_SCALED = [
+  'legendSize', 'legendDepth',
+  'keyPitch', 'keySize', 'capHeight', 'capCorner', 'topCurve', 'capRound',
+  'keyDepth', 'cellCorner', 'cellRound', 'wall', 'floor', 'endWall', 'baseCorner',
+] as const;
+
+/**
+ * Choosing a size rewrites the dimensions themselves, so the sliders show what
+ * will actually be printed: regular to big multiplies each one by 1.5, and back
+ * again divides. Values are not snapped to the slider step, so the round trip
+ * comes back to exactly where it started.
+ */
+export function rescaleForSize(id: string, before: Params, after: Params): Params {
+  if (id !== 'size') return after;
+  const from = SIZE_SCALE[String(before.size ?? 'regular')] ?? 1;
+  const to = SIZE_SCALE[String(after.size ?? 'regular')] ?? 1;
+  if (from === to) return after;
+  const out: Params = { ...after };
+  // Rounded to a millionth of a millimetre: no float noise (26.099999...) in
+  // the boxes or the link, and still nothing like enough to drift on a round trip.
+  for (const k of SIZE_SCALED) {
+    if (typeof after[k] === 'number') out[k] = Math.round((((after[k] as number) * to) / from) * 1e6) / 1e6;
+  }
+  return out;
+}
+
 export function derive(p: Params): Derived {
   const nozzle = Number(p.nozzle);
   const layer = Number(p.layer);
   const fit = Number(p.fitOffset);
   const clear = Number(p.partClearance) + fit;
   const stemClear = Number(p.stemClearance ?? 0.2) + fit;
-  const mxBoss = Number(p.stemDiameter ?? 5.57);
+  const mxBoss = Number(p.stemDiameter ?? 6.4);
   const mxArm = Number(p.crossArm ?? 4.0);
   const mxSlot = Number(p.crossSlot ?? 1.17);
 
@@ -293,9 +331,12 @@ export function derive(p: Params): Derived {
   const domeR = Number(p.domeDiameter) / 2;
   const domeH = Number(p.domeHeight);
   const domeWall = Math.max(0.5, 3 * layer);
-  // floorExtra is not a control: a design built on this body (the mob
-  // clicker's cube) asks for a deeper back than the switch alone needs.
-  const floorT = Math.max(1.6, wallT) + Math.max(0, Number(p.floorExtra ?? 0));
+  // The floor is its own setting; a generator that does not offer it (the mob
+  // clicker) keeps the old rule, as thick as the walls. floorExtra is not a
+  // control: a design built on this body (the mob's cube) asks for a deeper
+  // back than the switch alone needs.
+  const floorBase = p.floor !== undefined ? Math.max(1.6, Number(p.floor)) : Math.max(1.6, wallT);
+  const floorT = floorBase + Math.max(0, Number(p.floorExtra ?? 0));
 
   // How deep the keycap skirt drops into its well, printed variant only.
   const wellDepth = travel + capH * 0.45;

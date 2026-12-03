@@ -62,9 +62,14 @@ export function writeStlBundle(
   }
   lines.push('', 'Parts:');
 
+  // Separate prints, when the generator named them: every part of one kind
+  // in a single STL. They are laid out apart on the plate, so the slicer
+  // reads each one as its own object -- one file per colour to print.
+  const grouped = opts.fileOf ? mergeByFile(parts, opts.fileOf) : parts;
+
   const used = new Map<string, number>();
   let shownPlate = -1;
-  for (const part of parts) {
+  for (const part of grouped) {
     const file = opts.fileOf?.(part);
     const base = (file && opts.base ? `${opts.base}-${file}` : part.name).replace(/[\/:*?"<>|]+/g, '-');
     const n = (used.get(base) ?? 0) + 1;
@@ -167,3 +172,62 @@ export function write3mfFiles(
 
 /** Readme line endings, for Notepad. */
 const CRLF = String.fromCharCode(13, 10);
+
+/**
+ * The parts each file asks for, merged into one laid-out mesh per file: every
+ * keycap in one STL, every letter in another. Parts without a file of their
+ * own stay as they are.
+ */
+function mergeByFile(
+  parts: readonly LaidOutPart[],
+  fileOf: (part: LaidOutPart) => string | undefined,
+): LaidOutPart[] {
+  const out: LaidOutPart[] = [];
+  const byFile = new Map<string, LaidOutPart[]>();
+  for (const part of parts) {
+    const f = fileOf(part);
+    if (!f) {
+      out.push(part);
+      continue;
+    }
+    const list = byFile.get(f) ?? [];
+    list.push(part);
+    byFile.set(f, list);
+  }
+  for (const members of byFile.values()) {
+    if (members.length === 1) {
+      out.push(members[0]!);
+      continue;
+    }
+    const nVerts = members.reduce((a, m) => a + m.positions.length, 0);
+    const nIdx = members.reduce((a, m) => a + m.index.length, 0);
+    const positions = new Float32Array(nVerts);
+    const index = new Uint32Array(nIdx);
+    let vo = 0;
+    let io = 0;
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (const m of members) {
+      positions.set(m.positions, vo);
+      const base = vo / 3;
+      for (let k = 0; k < m.index.length; k++) index[io + k] = m.index[k]! + base;
+      for (let k = 0; k < m.positions.length; k++) {
+        const v = m.positions[k]!;
+        const a = k % 3;
+        if (v < lo[a]!) lo[a] = v;
+        if (v > hi[a]!) hi[a] = v;
+      }
+      vo += m.positions.length;
+      io += m.index.length;
+    }
+    const first = members[0]!;
+    out.push({
+      ...first,
+      positions,
+      index,
+      size: [hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!],
+      origin: [lo[0]!, lo[1]!, lo[2]!],
+    });
+  }
+  return out;
+}
